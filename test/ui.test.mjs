@@ -144,6 +144,9 @@ test("a form maps every input and submits with a callback", () => {
   assert.equal(submit.text.content, "Book");
   assert.deepEqual(submit.behaviors[0].value, { openbee: 2, m: "m1", b: "b2", a: "submit", scope: "ou_user", chat_type: "group" });
   assert.ok(formEl.elements.some((e) => e.tag === "markdown" && e.content.includes("**City** <font color='red'>*</font>")));
+  assert.ok(formEl.elements.some((e) => e.tag === "markdown" && e.content === "**Budget** <font color='grey'>$ · 100 – 500</font>"));
+  assert.ok(formEl.elements.some((e) => e.tag === "markdown" && e.content === "**Nights** <font color='grey'>nights</font>"));
+  assert.ok(formEl.elements.some((e) => e.tag === "markdown" && e.content === "**Width** <font color='grey'>0 – 1000</font>"));
 });
 
 test("a submitted form shows its values read-only", () => {
@@ -200,13 +203,10 @@ test("formValues turns Feishu form values into text", () => {
 
 test("uiErrorText explains rejected actions", () => {
   assert.equal(uiErrorText("zh", -32005, ""), "这个表单已经提交过了");
-  assert.equal(uiErrorText("en", -32602, "city is required"), "Not sent: city is required");
+  assert.equal(uiErrorText("en", -32602, "City is required"), "Not sent: City is required");
   assert.equal(uiErrorText("en", -32004, ""), "This message is no longer available");
   assert.equal(uiErrorText("zh", undefined, "boom"), "操作失败，请稍后再试");
-  assert.equal(uiErrorText("zh", -32602, "budget is out of range", form), "提交失败：「Budget」超出范围（100 – 500）");
-  assert.equal(uiErrorText("zh", -32602, "city is required", form), "提交失败：请填写「City」");
-  assert.equal(uiErrorText("en", -32602, "budget is out of range", form), "Not sent: Budget is out of range (100 – 500)");
-  assert.equal(uiErrorText("en", -32602, "room is weird", form), "Not sent: Room is weird");
+  assert.equal(uiErrorText("zh", -32602, "「预算」超出范围（100 – 5000）"), "提交失败：「预算」超出范围（100 – 5000）");
 });
 
 async function fakeFeishu(t) {
@@ -305,7 +305,7 @@ test("only the session owner can act on components", async (t) => {
 
 test("rejected actions answer with a toast that names the field", async (t) => {
   const { RpcError } = await import("@theopenbee/channel-sdk");
-  let error = new RpcError(-32602, "budget is out of range");
+  let error = new RpcError(-32602, "Budget is out of range (100 – 500)");
   const { fake, connector, cardId } = await sendUICard(t, async () => {
     throw error;
   });

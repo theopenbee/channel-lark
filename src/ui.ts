@@ -216,9 +216,11 @@ function checklist(block: UIBlock, state: UIState | undefined, msgId: string, op
   ];
 }
 
-function fieldLabel(f: UIField, l: Labels): JsonObject {
+function fieldLabel(f: UIField): JsonObject {
   let text = `**${escapeMd(f.label)}**`;
-  if (f.unit && (f.input === "number" || f.input === "slider")) text += ` ${grey(f.unit)}`;
+  const numeric = f.input === "number" || (f.input === "slider" && !sliderOptions(f));
+  const hint = [f.input === "number" || f.input === "slider" ? f.unit : "", numeric ? rangeHint(f) : ""].filter(Boolean).join(" · ");
+  if (hint) text += ` ${grey(hint)}`;
   if (f.required) text += ` <font color='red'>*</font>`;
   return md(text);
 }
@@ -297,7 +299,7 @@ function form(block: UIBlock, state: UIState | undefined, msgId: string, opts: U
   }
   const elements: JsonObject[] = [...title(block)];
   for (const f of fields) {
-    if (f.input !== "toggle") elements.push(fieldLabel(f, l));
+    if (f.input !== "toggle") elements.push(fieldLabel(f));
     elements.push(fieldControl(f, l));
   }
   elements.push({
@@ -423,32 +425,15 @@ export function formValues(raw: unknown): Record<string, string> {
   return out;
 }
 
-function fieldProblem(language: string, message: string, block: UIBlock | undefined): string | undefined {
-  for (const f of block?.fields ?? []) {
-    if (!message.startsWith(`${f.name} `)) continue;
-    const problem = message.slice(f.name.length + 1);
-    const range = rangeHint(f);
-    if (language !== "zh") return `${f.label} ${problem}${problem === "is out of range" && range ? ` (${range})` : ""}`;
-    if (problem === "is required") return `请填写「${f.label}」`;
-    if (problem === "is out of range") return `「${f.label}」超出范围${range ? `（${range}）` : ""}`;
-    if (problem === "is not a number") return `「${f.label}」需要填数字`;
-    if (problem === "is not one of the options") return `「${f.label}」不是可选的值`;
-    return `「${f.label}」${problem}`;
-  }
-  return undefined;
-}
-
-export function uiErrorText(language: string, code: number | undefined, message: string, block?: UIBlock): string {
+export function uiErrorText(language: string, code: number | undefined, message: string): string {
   const zh = language === "zh";
   switch (code) {
     case -32005:
       return zh ? "这个表单已经提交过了" : "This form was already submitted";
     case -32004:
       return zh ? "这条消息已失效" : "This message is no longer available";
-    case -32602: {
-      const problem = fieldProblem(language, message, block) ?? message;
-      return zh ? `提交失败：${problem}` : `Not sent: ${problem}`;
-    }
+    case -32602:
+      return zh ? `提交失败：${message}` : `Not sent: ${message}`;
   }
   return zh ? "操作失败，请稍后再试" : "Something went wrong, please try again";
 }

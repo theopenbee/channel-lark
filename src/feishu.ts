@@ -384,8 +384,7 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
       if (startReaction) pending.delete(messageId);
       const code = err instanceof RpcError ? err.code : undefined;
       ctx.log.warn("ui action rejected", { message_id: messageId, action: action.action, code: code ?? 0, error: errorText(err) });
-      const block = cards.get(messageId)?.ui?.parts.find((p) => p.block?.id === action.blockId)?.block;
-      return { toast: { type: code === -32005 ? "info" : "error", content: uiErrorText(ctx.language, code, errorText(err), block) } };
+      return { toast: { type: code === -32005 ? "info" : "error", content: uiErrorText(ctx.language, code, errorText(err)) } };
     }
     startReaction?.();
     const sent = cards.get(messageId);
