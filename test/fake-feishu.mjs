@@ -170,6 +170,7 @@ export function cardActionEvent({
   chatId = "oc_group",
   operator = { open_id: "ou_user", union_id: "on_user", user_id: "u_user" },
   value,
+  action = {},
 } = {}) {
   return {
     schema: "2.0",
@@ -184,7 +185,7 @@ export function cardActionEvent({
     event: {
       operator: { tenant_key: "tk_1", ...operator },
       token: "c-token",
-      action: { tag: "button", value },
+      action: { tag: "button", value, ...action },
       host: "im_message",
       context: { open_message_id: messageId, open_chat_id: chatId },
     },

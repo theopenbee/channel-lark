@@ -132,7 +132,7 @@ test("end to end over the long connection: inbound, reaction, reply and shutdown
   const mediaDir = mkdtempSync(join(tmpdir(), "feishu-media-"));
   const p = startPlugin();
   const init = await initialize(p, { app_id: APP_ID, app_secret: APP_SECRET, max_media_size: 1024, domain: fake.url }, mediaDir);
-  assert.deepEqual(init.result, { protocol_version: 1, capabilities: { buttons: true } });
+  assert.deepEqual(init.result, { protocol_version: 1, capabilities: { buttons: true, ui_blocks: true } });
   assert.equal(ws.state.connections, 1);
 
   const wsId = ws.pushEvent(
@@ -228,7 +228,7 @@ test("a long connection lost for good makes the plugin exit", async (t) => {
   t.after(() => ws.dropConnections());
   const p = startPlugin();
   const init = await initialize(p, { app_id: APP_ID, app_secret: APP_SECRET, domain: fake.url });
-  assert.deepEqual(init.result, { protocol_version: 1, capabilities: { buttons: true } });
+  assert.deepEqual(init.result, { protocol_version: 1, capabilities: { buttons: true, ui_blocks: true } });
   ws.state.accepting = false;
   ws.dropConnections();
   assert.equal(await p.exited, 1);
@@ -242,7 +242,7 @@ test("the plugin exits when stdin closes", async (t) => {
   t.after(() => ws.dropConnections());
   const p = startPlugin();
   const init = await initialize(p, { app_id: APP_ID, app_secret: APP_SECRET, domain: fake.url });
-  assert.deepEqual(init.result, { protocol_version: 1, capabilities: { buttons: true } });
+  assert.deepEqual(init.result, { protocol_version: 1, capabilities: { buttons: true, ui_blocks: true } });
   p.child.stdin.end();
   assert.equal(await p.exited, 0);
 });

@@ -14,9 +14,10 @@ export const FAST_TIMING = {
   pendingTtl: 60_000,
 };
 
-export function fakeContext({ config = {}, language = "en", botName = "OpenBee" } = {}) {
+export function fakeContext({ config = {}, language = "en", botName = "OpenBee", uiAction } = {}) {
   const mediaDir = mkdtempSync(join(tmpdir(), "feishu-media-"));
   const dispatched = [];
+  const uiCalls = [];
   const logs = [];
   let n = 0;
   const log = {};
@@ -33,6 +34,11 @@ export function fakeContext({ config = {}, language = "en", botName = "OpenBee" 
     openbeeVersion: "test",
     dispatch: (m) => dispatched.push(m),
     migrateChat() {},
+    uiAction: async (action) => {
+      uiCalls.push(action);
+      if (!uiAction) throw new Error("uiAction not expected");
+      return uiAction(action);
+    },
     saveMedia: async (data, ext) => {
       const suffix = ext ? (ext.startsWith(".") ? ext : "." + ext) : "";
       const path = join(mediaDir, `${Date.now()}-${n++}${suffix}`);
@@ -41,7 +47,7 @@ export function fakeContext({ config = {}, language = "en", botName = "OpenBee" 
     },
     log,
   };
-  return { ctx, dispatched, logs, mediaDir };
+  return { ctx, dispatched, logs, mediaDir, uiCalls };
 }
 
 export function fakeConnector({ fail, failAfterReady } = {}) {
@@ -78,9 +84,9 @@ export async function waitUntil(check, ms = 3000, what = "condition") {
   }
 }
 
-export async function startChannel(t, fake, { config = {}, language, botName, timing = {}, connector = fakeConnector(), onFatal } = {}) {
+export async function startChannel(t, fake, { config = {}, language, botName, timing = {}, connector = fakeConnector(), onFatal, uiAction } = {}) {
   const channel = createFeishuChannel({ connect: connector.connect, timing: { ...FAST_TIMING, ...timing }, onFatal });
-  const env = fakeContext({ config: { app_id: APP_ID, app_secret: APP_SECRET, domain: fake.url, ...config }, language, botName });
+  const env = fakeContext({ config: { app_id: APP_ID, app_secret: APP_SECRET, domain: fake.url, ...config }, language, botName, uiAction });
   const handle = await channel.start(env.ctx);
   t.after(() => handle?.stop?.());
   return { channel, handle, connector, ...env };

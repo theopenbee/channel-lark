@@ -13,6 +13,7 @@ Feishu / Lark channel for openbee, built on [`@theopenbee/channel-sdk`](https://
 - Replies quote the original message in groups and are plain messages in direct chats. If the original message was withdrawn, the reply is posted to the chat instead. Text is sent as a rich-text post with Markdown, one paragraph per line; text is sent first, then the file. Images are sent as images, `.mp4`/`.mov`/`.avi` as videos, `.opus`/`.ogg` as voice messages, anything else as a file (at most 30 MB).
 - Scheduled results and notifications are posted to the chat without quoting.
 - Messages with buttons (the `/clear` confirmation, choices offered by a worker or Bee) are sent as cards. Only the person the message answers can click; the click counts as their reply, and the card then shows the choice instead of the buttons.
+- Chat components from a worker or Bee (charts, steps, cards, colors, metrics, checklists and forms) are drawn as native card elements. Ticks are saved, and a submitted form counts as the user's reply and then shows its values. Feishu 7.20 or later is needed to see them.
 - `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` in openbee's environment are honoured for API calls; the long connection itself is opened directly.
 
 ## Create the app

@@ -4,12 +4,17 @@ import { basename } from "node:path";
 import { EventDispatcher, LoggerLevel } from "@larksuiteoapi/node-sdk";
 import {
   ConfigError,
+  RpcError,
   type Attachment,
   type AttachmentType,
+  type Button,
   type ChannelContext,
   type ChannelDefinition,
+  type InboundMessage,
   type SendRequest,
   type SendResult,
+  type UIAction,
+  type UIMessage,
 } from "@theopenbee/channel-sdk";
 
 import {
@@ -52,6 +57,7 @@ import {
   type CardActionEvent,
 } from "./card.js";
 import { larkLogger } from "./logger.js";
+import { buildUICard, formValues, parseUIAction, uiErrorText, type UICardAction } from "./ui.js";
 import { detectMime, extensionFromMime, fileExt, mediaTypeFromMime, mimeFromExtension } from "./mime.js";
 import { buildPostContent, parsePostContent } from "./post.js";
 import { connectWebSocket, type Connection, type Connector } from "./ws.js";
@@ -63,6 +69,7 @@ const REPLY_FALLBACK_CODES = new Set([230011, 231003]);
 const APP_ID_PATTERN = /^cli_[0-9a-fA-F]{16}$/;
 const MEDIA_MESSAGE_TYPES = new Set(["image", "file", "audio", "video", "media", "sticker"]);
 const MAX_TRACKED_CARDS = 500;
+const CALLBACK_BUDGET = 2_500;
 
 export interface Timing {
   connectTimeout: number;
@@ -129,6 +136,24 @@ function cancelled(signal: AbortSignal): void {
 interface SentCard {
   markdown: string;
   answered: boolean;
+  note?: string;
+  ui?: UIMessage;
+  buttons?: Button[];
+  scope?: string;
+  chatType?: string;
+}
+
+class CallbackTimeout extends Error {}
+
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new CallbackTimeout()), ms);
+    timer.unref();
+    promise.then(
+      (v) => (clearTimeout(timer), resolve(v)),
+      (e) => (clearTimeout(timer), reject(e)),
+    );
+  });
 }
 
 interface PendingReaction {
@@ -326,10 +351,64 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
     startReaction();
   };
 
+  const cardContext = (operator: string, unionId: string, chatId: string, chatType: string, messageId: string) => ({
+    sender: { open_id: operator, union_id: unionId, sender_type: "user" },
+    message: { chat_id: chatId, chat_type: chatType, message_id: messageId, message_type: "interactive", mentions: null },
+  });
+
+  const handleUIAction = async (ctx: ChannelContext, event: CardActionEvent, action: UICardAction, messageId: string, chatId: string, operator: string) => {
+    if (operator !== action.scope) return { toast: { type: "warning", content: notOwnerText(ctx.language) } };
+    const inbound: InboundMessage = {
+      chat_id: chatId,
+      sender_id: operator,
+      session_scope: action.scope,
+      message_id: `${messageId}#${action.blockId}`,
+      raw: encodeRaw({ message_id: messageId, chat_id: chatId, chat_type: action.chatType }),
+      context: cardContext(operator, event.operator?.union_id ?? "", chatId, action.chatType, messageId),
+      time: Date.now(),
+    };
+    const request: UIAction =
+      action.action === "check"
+        ? { message_id: action.messageId, block_id: action.blockId, action: "check", item: action.item, checked: event.action?.checked === true, inbound }
+        : { message_id: action.messageId, block_id: action.blockId, action: "submit", values: formValues(event.action?.form_value), inbound };
+    const startReaction = action.action === "submit" ? trackReaction(ctx, messageId) : undefined;
+    let ui: UIMessage;
+    try {
+      ui = await within(ctx.uiAction(request), CALLBACK_BUDGET);
+    } catch (err) {
+      if (err instanceof CallbackTimeout) {
+        ctx.log.warn("ui action is slow, answering without a card", { message_id: messageId, action: action.action });
+        startReaction?.();
+        return {};
+      }
+      if (startReaction) pending.delete(messageId);
+      const code = err instanceof RpcError ? err.code : undefined;
+      ctx.log.warn("ui action rejected", { message_id: messageId, action: action.action, code: code ?? 0, error: errorText(err) });
+      const block = cards.get(messageId)?.ui?.parts.find((p) => p.block?.id === action.blockId)?.block;
+      return { toast: { type: code === -32005 ? "info" : "error", content: uiErrorText(ctx.language, code, errorText(err), block) } };
+    }
+    startReaction?.();
+    const sent = cards.get(messageId);
+    if (sent) sent.ui = ui;
+    const card = buildUICard(ui, {
+      scope: action.scope,
+      chatType: action.chatType,
+      language: ctx.language,
+      buttons: sent && !sent.answered ? sent.buttons : undefined,
+      note: sent?.answered ? sent.note : undefined,
+    });
+    return card ? { card: { type: "raw", data: card } } : {};
+  };
+
   const handleCardAction = (ctx: ChannelContext, event: CardActionEvent) => {
     const messageId = event.context?.open_message_id ?? event.open_message_id ?? "";
     const chatId = event.context?.open_chat_id ?? event.open_chat_id ?? "";
     const operator = event.operator?.open_id ?? "";
+    const uiAction = parseUIAction(event.action?.value);
+    if (uiAction && messageId && chatId && operator) {
+      ctx.log.info("received component action", { message_id: messageId, chat_id: chatId, operator_open_id: operator, action: uiAction.action });
+      return handleUIAction(ctx, event, uiAction, messageId, chatId, operator);
+    }
     const action = parseCardAction(event.action?.value);
     ctx.log.info("received card action", { message_id: messageId, chat_id: chatId, operator_open_id: operator });
     if (!action || !messageId || !chatId || !operator) {
@@ -348,20 +427,19 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
       message_id: messageId,
       text: action.text,
       raw: encodeRaw({ message_id: messageId, chat_id: chatId, chat_type: action.chatType }),
-      context: {
-        sender: { open_id: operator, union_id: event.operator?.union_id ?? "", sender_type: "user" },
-        message: { chat_id: chatId, chat_type: action.chatType, message_id: messageId, message_type: "interactive", mentions: null },
-      },
+      context: cardContext(operator, event.operator?.union_id ?? "", chatId, action.chatType, messageId),
       time: Date.now(),
     });
     startReaction();
     if (!sent) return { toast: { type: "info", content: note } };
     sent.answered = true;
-    return { card: { type: "raw", data: buildAnsweredCard(sent.markdown, note) } };
+    sent.note = note;
+    const uiCard = sent.ui && buildUICard(sent.ui, { scope: action.scope, chatType: action.chatType, language: ctx.language, note });
+    return { card: { type: "raw", data: uiCard || buildAnsweredCard(sent.markdown, note) } };
   };
 
-  const rememberCard = (messageId: string, markdown: string) => {
-    cards.set(messageId, { markdown, answered: false });
+  const rememberCard = (messageId: string, card: Omit<SentCard, "answered">) => {
+    cards.set(messageId, { ...card, answered: false });
     if (cards.size > MAX_TRACKED_CARDS) cards.delete(cards.keys().next().value!);
   };
 
@@ -445,7 +523,7 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
   };
 
   return {
-    capabilities: { buttons: true },
+    capabilities: { buttons: true, ui_blocks: true },
     async start(ctx) {
       cfg = readConfig(ctx.config);
       lifetime = new AbortController();
@@ -484,11 +562,20 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
       if (!target.chatId) throw new Error("no chat to send to");
       if (fromRaw) recallReaction(ctx, fromRaw.messageId);
       let last: string | undefined;
-      if (msg.content && msg.buttons?.length) {
+      const uiCard =
+        msg.content && msg.ui
+          ? buildUICard(msg.ui, { scope: msg.session_scope, chatType: target.chatType, language: ctx.language, buttons: msg.buttons })
+          : undefined;
+      if (msg.content && msg.ui && !uiCard) ctx.log.warn("components do not fit in one card, sending text", { message_id: msg.ui.message_id });
+      if (msg.content && uiCard) {
+        cancelled(signal);
+        last = await deliver(ctx, target, "interactive", JSON.stringify(uiCard));
+        if (last) rememberCard(last, { markdown: msg.content, ui: msg.ui, buttons: msg.buttons, scope: msg.session_scope, chatType: target.chatType });
+      } else if (msg.content && msg.buttons?.length) {
         cancelled(signal);
         const card = buildButtonCard(msg.content, msg.buttons, msg.session_scope, target.chatType);
         last = await deliver(ctx, target, "interactive", JSON.stringify(card));
-        if (last) rememberCard(last, msg.content);
+        if (last) rememberCard(last, { markdown: msg.content });
       } else if (msg.content) {
         cancelled(signal);
         last = await deliver(ctx, target, "post", buildPostContent(msg.content));

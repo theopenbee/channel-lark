@@ -1,5 +1,7 @@
 import type { Button } from "@theopenbee/channel-sdk";
 
+import { buttonColumns } from "./ui.js";
+
 type JsonObject = Record<string, unknown>;
 
 export interface CardAction {
@@ -11,7 +13,7 @@ export interface CardAction {
 
 export interface CardActionEvent {
   operator?: { open_id?: string | null; union_id?: string | null } | null;
-  action?: { value?: unknown } | null;
+  action?: { value?: unknown; checked?: boolean | null; form_value?: unknown } | null;
   context?: { open_message_id?: string | null; open_chat_id?: string | null } | null;
   open_message_id?: string | null;
   open_chat_id?: string | null;
@@ -26,22 +28,7 @@ function card(elements: JsonObject[]): JsonObject {
 }
 
 export function buildButtonCard(markdown: string, buttons: Button[], scope: string, chatType: string): JsonObject {
-  const columns = buttons.map((b) => ({
-    tag: "column",
-    width: "auto",
-    elements: [
-      {
-        tag: "button",
-        text: { tag: "plain_text", content: b.label },
-        type: b.style === "danger" ? "danger" : "default",
-        behaviors: [{ type: "callback", value: { openbee: 1, label: b.label, text: b.text, scope, chat_type: chatType } }],
-      },
-    ],
-  }));
-  return card([
-    { tag: "markdown", content: markdown },
-    { tag: "column_set", flex_mode: "flow", horizontal_spacing: "8px", columns },
-  ]);
+  return card([{ tag: "markdown", content: markdown }, buttonColumns(buttons, scope, chatType)]);
 }
 
 export function buildAnsweredCard(markdown: string, note: string): JsonObject {
