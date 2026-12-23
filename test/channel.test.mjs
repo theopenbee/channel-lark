@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { createFeishuChannel } from "../dist/feishu.js";
+import { createFeishuChannel, readConfig } from "../dist/feishu.js";
 import { buildPostContent } from "../dist/post.js";
 import { APP_ID, APP_SECRET, MP4, OGG, PDF, PNG, TOKEN, cardActionEvent, messageEvent, startFakeFeishu } from "./fake-feishu.mjs";
 import { FAST_TIMING, fakeConnector, fakeContext, sendRequest, startChannel, waitUntil } from "./harness.mjs";
@@ -811,4 +811,118 @@ test("buttons without content are not sent", async (t) => {
     fake.of("create").map((c) => c.body.msg_type),
     ["file"],
   );
+});
+
+const ALICE = { key: "@_user_1", id: { open_id: "ou_alice", union_id: "on_alice", user_id: "" }, name: "Alice", tenant_key: "tk_1" };
+const BOT = { key: "@_user_1", id: { open_id: "ou_bot", union_id: "on_bot", user_id: "" }, name: "Helper", tenant_key: "tk_1" };
+const settle = () => new Promise((r) => setTimeout(r, 50));
+
+test("observe_groups is read as a boolean", () => {
+  const base = { app_id: APP_ID, app_secret: APP_SECRET };
+  assert.equal(readConfig({ ...base, observe_groups: true }).observeGroups, true);
+  assert.equal(readConfig({ ...base, observe_groups: false }).observeGroups, false);
+  assert.equal(readConfig({ ...base, observe_groups: "true" }).observeGroups, false);
+  assert.equal(readConfig(base).observeGroups, false);
+});
+
+test("with observe_groups off group messages without a mention are dispatched", async (t) => {
+  const fake = await fakeFeishu(t);
+  const { connector, dispatched, observed } = await startChannel(t, fake);
+  await connector.deliver(messageEvent({ content: { text: "we should ship on friday" } }));
+  await waitUntil(() => dispatched.length === 1);
+  assert.equal(dispatched[0].text, "we should ship on friday");
+  await fake.waitFor((c) => c.route === "reaction_add");
+  assert.deepEqual(observed, []);
+  assert.equal(fake.of("bot_info").length, 0);
+});
+
+test("with observe_groups on group messages that do not mention the bot are observed", async (t) => {
+  const fake = await fakeFeishu(t);
+  fake.resources.set("img_a", PNG);
+  fake.resources.set("file_a", PDF);
+  const { connector, dispatched, observed } = await startChannel(t, fake, { config: { observe_groups: true } });
+  assert.equal(fake.of("bot_info").length, 1);
+  await connector.deliver(messageEvent({ content: { text: "@_user_1 we should ship on friday" }, mentions: [ALICE] }));
+  await connector.deliver(messageEvent({ messageId: "om_2", type: "image", content: { image_key: "img_a" } }));
+  await connector.deliver(messageEvent({ messageId: "om_3", type: "file", content: { file_key: "file_a", file_name: "spec.pdf" } }));
+  await connector.deliver(
+    messageEvent({
+      messageId: "om_4",
+      type: "post",
+      content: { zh_cn: { title: "Plan", content: [[{ tag: "text", text: "draft" }], [{ tag: "img", image_key: "img_a" }], [{ tag: "media", file_key: "file_a", file_name: "demo.mp4" }]] } },
+    }),
+  );
+  await connector.deliver(messageEvent({ messageId: "om_5", senderType: "app", sender: { open_id: "ou_other_bot" }, content: { text: "beep" } }));
+  await connector.deliver(messageEvent({ messageId: "om_6", type: "interactive", content: { title: "card" } }));
+  await waitUntil(() => observed.length === 4);
+  await settle();
+  assert.deepEqual(observed[0], {
+    chat_id: "oc_group",
+    sender_id: "ou_user",
+    message_id: "om_1",
+    text: "@Alice we should ship on friday",
+    attachments: [],
+    context: {
+      sender: { open_id: "ou_user", union_id: "on_user", sender_type: "user" },
+      message: {
+        chat_id: "oc_group",
+        chat_type: "group",
+        message_id: "om_1",
+        message_type: "text",
+        mentions: [{ key: "@_user_1", open_id: "ou_alice", union_id: "on_alice", name: "Alice" }],
+      },
+    },
+    time: 1700000000123,
+  });
+  assert.deepEqual(
+    observed.slice(1).map((m) => [m.message_id, m.text, m.attachments]),
+    [
+      ["om_2", "", [{ type: "image", path: "" }]],
+      ["om_3", "", [{ type: "document", path: "", name: "spec.pdf" }]],
+      ["om_4", "Plan\ndraft", [{ type: "image", path: "" }, { type: "video", path: "", name: "demo.mp4" }]],
+    ],
+  );
+  assert.deepEqual(dispatched, []);
+  assert.equal(fake.of("resource").length, 0);
+  assert.equal(fake.of("reaction_add").length, 0);
+  assert.equal(fake.of("create").length + fake.of("reply").length, 0);
+});
+
+test("with observe_groups on mentions of the bot and direct messages are dispatched", async (t) => {
+  const fake = await fakeFeishu(t);
+  const { connector, dispatched, observed } = await startChannel(t, fake, { config: { observe_groups: true } });
+  await connector.deliver(messageEvent({ content: { text: "@_user_1 status?" }, mentions: [BOT] }));
+  await connector.deliver(messageEvent({ messageId: "om_2", chatType: "p2p", chatId: "oc_p2p", content: { text: "just us" } }));
+  await connector.deliver(
+    messageEvent({ messageId: "om_3", content: { text: "@_user_1 namesake" }, mentions: [{ ...ALICE, name: "OpenBee" }] }),
+  );
+  await waitUntil(() => dispatched.length === 2 && observed.length === 1);
+  await settle();
+  assert.deepEqual(
+    dispatched.map((m) => [m.message_id, m.text]),
+    [
+      ["om_1", "@_user_1 status?"],
+      ["om_2", "just us"],
+    ],
+  );
+  assert.equal(observed[0].message_id, "om_3");
+  await waitUntil(() => fake.of("reaction_add").length === 2);
+});
+
+test("without the bot's open_id mentions are matched by bot name, or every message is addressed", async (t) => {
+  const fake = await fakeFeishu(t, { bot_info: () => ({ status: 200, body: { code: 99991672, msg: "no permission" } }) });
+  const named = await startChannel(t, fake, { config: { observe_groups: true } });
+  assert.ok(named.logs.some((l) => l.level === "warn" && l.message === "cannot read the bot's open_id, matching mentions by bot name"));
+  await named.connector.deliver(messageEvent({ content: { text: "@_user_1 hi" }, mentions: [{ ...BOT, name: "OpenBee" }] }));
+  await named.connector.deliver(messageEvent({ messageId: "om_2", content: { text: "@_user_1 hi" }, mentions: [ALICE] }));
+  await waitUntil(() => named.dispatched.length === 1 && named.observed.length === 1);
+  assert.equal(named.dispatched[0].message_id, "om_1");
+  assert.equal(named.observed[0].message_id, "om_2");
+
+  const blind = await startChannel(t, fake, { botName: "", config: { observe_groups: true } });
+  assert.ok(blind.logs.some((l) => l.level === "warn" && /handling every group message as addressed/.test(l.message)));
+  await blind.connector.deliver(messageEvent({ content: { text: "no mention" } }));
+  await waitUntil(() => blind.dispatched.length === 1);
+  await settle();
+  assert.deepEqual(blind.observed, []);
 });

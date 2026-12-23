@@ -14,6 +14,7 @@ const ROUTES = [
   ["POST", /^\/open-apis\/im\/v1\/images$/, "image_upload"],
   ["POST", /^\/open-apis\/im\/v1\/files$/, "file_upload"],
   ["GET", /^\/open-apis\/im\/v1\/messages\/([^/]+)\/resources\/([^/]+)$/, "resource"],
+  ["GET", /^\/open-apis\/bot\/v3\/info$/, "bot_info"],
 ];
 
 function route(method, path) {
@@ -91,6 +92,8 @@ export async function startFakeFeishu(handlers = {}) {
         return send(200, { code: 0, msg: "success", data: { image_key: `img_up_${++seq}` } });
       case "file_upload":
         return send(200, { code: 0, msg: "success", data: { file_key: `file_up_${++seq}` } });
+      case "bot_info":
+        return send(200, { code: 0, msg: "ok", bot: { activate_status: 2, app_name: "OpenBee", open_id: "ou_bot" } });
       case "resource": {
         const data = resources.get(params[1]);
         if (!data) return send(400, { code: 234003, msg: "File not in msg." });
@@ -134,6 +137,7 @@ export function messageEvent({
   content = { text: "hello" },
   mentions,
   sender = { open_id: "ou_user", union_id: "on_user", user_id: "u_user" },
+  senderType = "user",
   createTime = "1700000000123",
 } = {}) {
   const message = {
@@ -159,7 +163,7 @@ export function messageEvent({
       app_id: APP_ID,
     },
     event: {
-      sender: { sender_id: sender, sender_type: "user", tenant_key: "tk_1" },
+      sender: { sender_id: sender, sender_type: senderType, tenant_key: "tk_1" },
       message,
     },
   };

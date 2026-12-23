@@ -17,6 +17,7 @@ export const FAST_TIMING = {
 export function fakeContext({ config = {}, language = "en", botName = "OpenBee", uiAction } = {}) {
   const mediaDir = mkdtempSync(join(tmpdir(), "feishu-media-"));
   const dispatched = [];
+  const observed = [];
   const uiCalls = [];
   const logs = [];
   let n = 0;
@@ -33,6 +34,7 @@ export function fakeContext({ config = {}, language = "en", botName = "OpenBee",
     mediaDir,
     openbeeVersion: "test",
     dispatch: (m) => dispatched.push(m),
+    observe: (m) => observed.push(m),
     migrateChat() {},
     uiAction: async (action) => {
       uiCalls.push(action);
@@ -47,7 +49,7 @@ export function fakeContext({ config = {}, language = "en", botName = "OpenBee",
     },
     log,
   };
-  return { ctx, dispatched, logs, mediaDir, uiCalls };
+  return { ctx, dispatched, observed, logs, mediaDir, uiCalls };
 }
 
 export function fakeConnector({ fail, failAfterReady } = {}) {

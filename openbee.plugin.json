@@ -21,6 +21,13 @@
       "help": { "en": "App Secret of the same app", "zh": "同一应用的 App Secret" }
     },
     {
+      "key": "observe_groups",
+      "type": "bool",
+      "default": false,
+      "label": { "en": "Observe group messages", "zh": "旁听群消息" },
+      "help": { "en": "Record group messages that don't address the bot so a watcher worker can digest them. Tell the group first.", "zh": "记录群里没有 @机器人 的消息，供 watcher 员工定期消化。开启前请告知群成员。" }
+    },
+    {
       "key": "max_media_size",
       "type": "int",
       "default": 104857600,

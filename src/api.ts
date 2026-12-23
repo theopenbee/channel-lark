@@ -239,6 +239,13 @@ export class FeishuApi {
     return res.data?.message_id;
   }
 
+  async botOpenId(): Promise<string> {
+    const res = await call("get bot info", () =>
+      this.client.request<{ code?: number; msg?: string; bot?: { open_id?: string } }>({ method: "GET", url: "/open-apis/bot/v3/info" }),
+    );
+    return res?.bot?.open_id ?? "";
+  }
+
   async addReaction(messageId: string, emojiType: string): Promise<string | undefined> {
     const res = await call("add reaction", () =>
       this.client.im.messageReaction.create({

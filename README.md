@@ -6,6 +6,7 @@ Feishu / Lark channel for openbee, built on [`@theopenbee/channel-sdk`](https://
 
 - Events arrive over Feishu's long connection (WebSocket), so openbee needs no public address. The App ID and App Secret are checked at startup; rejected credentials stop the channel until the config is fixed.
 - Every message the bot receives is handled: direct messages, and in groups whatever Feishu delivers for the granted permissions (usually messages that @ the bot).
+- `observe_groups` on: group messages that don't @ the bot are recorded for a watcher worker instead of answered. The bot stays silent: no reply or "Typing" reaction, and attachments are listed by name only, not downloaded. Messages from bots are skipped. Feishu events carry no names, so observed messages name the sender and chat by id. Needs `im:message.group_msg` (see below).
 - One openbee session per chat and sender (`feishu:<chat_id>:<open_id>`), as before.
 - Text, rich text (post), image, file, audio, video, media and sticker messages are supported. Rich text is converted to Markdown-like text (bold, italic, code, links, mentions, code blocks). Attachments up to `max_media_size` bytes, including images, videos and files attached to rich text, are downloaded into openbee's media directory; Feishu does not serve sticker files, so stickers arrive as a placeholder.
 - A mention of the bot (`@_user_1`) is turned into `@<bot_name>`, so openbee strips it; other mentions are left as Feishu's keys.
@@ -25,6 +26,7 @@ Feishu / Lark channel for openbee, built on [`@theopenbee/channel-sdk`](https://
    - `im:message.p2p_msg:readonly` — receive direct messages
    - `im:message.group_at_msg:readonly` — receive group messages that @ the bot
    - `im:resource` — upload images and files and download message attachments
+   - `im:message.group_msg` — only for `observe_groups`: receive every group message (获取群组中所有消息). It needs admin approval; without it Feishu only delivers messages that @ the bot and there is nothing to observe.
 4. Under *Events & Callbacks*, choose **Receive events through persistent connection** as the subscription mode and add the event `im.message.receive_v1` (*Receive messages*). On the callback tab, choose the persistent connection too and add the callback `card.action.trigger` (*Card action*); without it, card buttons show an error when clicked. The console only accepts this mode while a client is connected, so start openbee with the plugin enabled first if it complains.
 5. Create a version and publish it. Add the bot to the groups it should serve.
 
@@ -53,10 +55,11 @@ Settings, also accepted as `openbee plugin configure feishu --set key=value`:
 |---|---|---|
 | `app_id` | | App ID of the custom app (`cli_...`). Required. |
 | `app_secret` | | App Secret of the same app. Required. |
+| `observe_groups` | `false` | Record group messages not addressed to the bot for a watcher worker. Tell the group first. |
 | `max_media_size` | `104857600` | Largest attachment, in bytes, downloaded from incoming messages. |
 | `domain` | `feishu` | Advanced. `feishu` (open.feishu.cn), `lark` (open.larksuite.com) or a base URL, for example a reverse proxy. |
 
-Set **Bot name** (`--bot-name`) to the bot's display name in Feishu so that mentions of the bot are recognised.
+Set **Bot name** (`--bot-name`) to the bot's display name in Feishu so that mentions of the bot are recognised. With `observe_groups` the bot is recognised by its open_id, falling back to Bot name; with neither, every group message is answered as before.
 
 ## Development
 

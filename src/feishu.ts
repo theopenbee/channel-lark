@@ -29,6 +29,7 @@ import {
   verifyCredentials,
 } from "./api.js";
 import {
+  addressedToBot,
   buildContext,
   encodeRaw,
   errorText,
@@ -36,6 +37,7 @@ import {
   isValidKey,
   lookupFileType,
   mediaTypeForMsgType,
+  mentionNames,
   parseMediaKeys,
   parseMillis,
   parseTextContent,
@@ -102,6 +104,7 @@ export interface FeishuConfig {
   appSecret: string;
   maxMediaSize: number;
   baseUrl: string;
+  observeGroups: boolean;
 }
 
 export function readConfig(raw: Record<string, unknown>): FeishuConfig {
@@ -117,7 +120,8 @@ export function readConfig(raw: Record<string, unknown>): FeishuConfig {
   const domain = typeof raw.domain === "string" ? raw.domain : "";
   const baseUrl = resolveDomain(domain);
   if (!baseUrl) throw new ConfigError(`domain must be feishu, lark or an http(s) base URL, got "${domain}"`);
-  return { appId, appSecret, maxMediaSize, baseUrl };
+  const observeGroups = raw.observe_groups === true;
+  return { appId, appSecret, maxMediaSize, baseUrl, observeGroups };
 }
 
 function defaultFatal(reason: string): void {
@@ -127,6 +131,30 @@ function defaultFatal(reason: string): void {
 
 function attachment(type: AttachmentType, path: string, name: string): Attachment {
   return name ? { type, path, name } : { type, path };
+}
+
+function observedContent(msgType: string, content: string, language: string): { text: string; attachments: Attachment[] } | undefined {
+  if (msgType === "text") {
+    const text = parseTextContent(content);
+    return text === undefined ? undefined : { text, attachments: [] };
+  }
+  if (msgType === "post") {
+    let post;
+    try {
+      post = parsePostContent(content);
+    } catch {
+      return { text: richTextFallback(language), attachments: [] };
+    }
+    const attachments = [
+      ...post.imageKeys.map(() => attachment("image", "", "")),
+      ...post.mediaKeys.map((m) => attachment(mediaTypeFromMime(mimeFromExtension(fileExt(m.fileName))), "", m.fileName)),
+    ];
+    return { text: post.textContent || (attachments.length === 0 ? richTextFallback(language) : ""), attachments };
+  }
+  if (MEDIA_MESSAGE_TYPES.has(msgType)) {
+    return { text: "", attachments: [attachment(mediaTypeForMsgType(msgType), "", parseMediaKeys(content, msgType).fileName)] };
+  }
+  return undefined;
 }
 
 function cancelled(signal: AbortSignal): void {
@@ -180,6 +208,7 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
   const cards = new Map<string, SentCard>();
   let cfg: FeishuConfig;
   let api: FeishuApi | undefined;
+  let botOpenId = "";
   let lifetime = new AbortController();
 
   const retry = <T>(fn: () => Promise<T>, signal: AbortSignal) =>
@@ -289,6 +318,24 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
     return { text, attachments };
   };
 
+  const observe = (ctx: ChannelContext, event: MessageEvent, chatId: string, senderId: string, messageId: string) => {
+    if (event.sender?.sender_type === "app") return;
+    const msg = event.message!;
+    const observed = observedContent(msg.message_type ?? "", msg.content ?? "", ctx.language);
+    if (!observed) return;
+    const text = mentionNames(observed.text, msg.mentions);
+    if (!text && observed.attachments.length === 0) return;
+    ctx.observe({
+      chat_id: chatId,
+      sender_id: senderId,
+      message_id: messageId,
+      text,
+      attachments: observed.attachments,
+      context: buildContext(event),
+      time: parseMillis(msg.create_time),
+    });
+  };
+
   const handleEvent = async (ctx: ChannelContext, event: MessageEvent) => {
     const msg = event.message;
     if (!msg) return;
@@ -314,6 +361,11 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
     }
     if (!messageId) {
       ctx.log.warn("skipping message without message_id", { chat_id: chatId });
+      return;
+    }
+    const inGroup = Boolean(msg.chat_type) && msg.chat_type !== "p2p";
+    if (cfg.observeGroups && inGroup && !addressedToBot(msg.mentions, botOpenId, ctx.botName)) {
+      observe(ctx, event, chatId, senderId, messageId);
       return;
     }
 
@@ -535,6 +587,15 @@ export function createFeishuChannel(options: FeishuChannelOptions = {}): Channel
       }
       const logger = larkLogger(ctx.log);
       api = new FeishuApi({ appId: cfg.appId, appSecret: cfg.appSecret, baseUrl: cfg.baseUrl, logger, http });
+      botOpenId = "";
+      if (cfg.observeGroups) {
+        try {
+          botOpenId = await api.botOpenId();
+        } catch (err) {
+          ctx.log.warn("cannot read the bot's open_id, matching mentions by bot name", { error: errorText(err) });
+        }
+        if (!botOpenId && !ctx.botName) ctx.log.warn("observe_groups needs the bot's open_id or bot name; handling every group message as addressed");
+      }
       const dispatcher = new EventDispatcher({ logger, loggerLevel: LoggerLevel.info }).register({
         "im.message.receive_v1": (data) => {
           handleEvent(ctx, data as MessageEvent).catch((err) => ctx.log.error("handle message failed", { error: errorText(err) }));

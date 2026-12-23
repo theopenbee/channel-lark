@@ -151,6 +151,19 @@ export function resolveMentions(text: string, mentions: Mention[] | null | undef
   return text;
 }
 
+export function addressedToBot(mentions: Mention[] | null | undefined, botOpenId: string, botName: string): boolean {
+  if (botOpenId) return (mentions ?? []).some((m) => m?.id?.open_id === botOpenId);
+  if (botName) return (mentions ?? []).some((m) => m?.name === botName);
+  return true;
+}
+
+export function mentionNames(text: string, mentions: Mention[] | null | undefined): string {
+  const named = (mentions ?? []).filter((m) => typeof m?.key === "string" && m.key !== "" && typeof m.name === "string");
+  named.sort((a, b) => b.key!.length - a.key!.length);
+  for (const m of named) text = text.split(m.key!).join(MENTION_PREFIX + m.name);
+  return text;
+}
+
 export interface MessageEvent {
   sender?: {
     sender_id?: { open_id?: string; union_id?: string; user_id?: string } | null;

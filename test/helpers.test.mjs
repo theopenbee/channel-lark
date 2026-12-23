@@ -2,12 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  addressedToBot,
   buildContext,
   encodeRaw,
   feishuMediaMsgType,
   isValidKey,
   lookupFileType,
   mediaTypeForMsgType,
+  mentionNames,
   parseMediaKeys,
   parseMillis,
   parseTextContent,
@@ -223,4 +225,25 @@ test("retryWithBackoff retries with doubling delays and stops on abort", async (
   controller.abort(new Error("stopped"));
   await assert.rejects(pending, /stopped/);
   assert.equal(aborted, 1);
+});
+
+test("addressedToBot prefers the bot open_id, then the bot name, else assumes addressed", () => {
+  const bot = { key: "@_user_1", name: "OpenBee", id: { open_id: "ou_bot" } };
+  const namesake = { key: "@_user_2", name: "OpenBee", id: { open_id: "ou_alice" } };
+  assert.equal(addressedToBot([bot], "ou_bot", "OpenBee"), true);
+  assert.equal(addressedToBot([namesake], "ou_bot", "OpenBee"), false);
+  assert.equal(addressedToBot(null, "ou_bot", "OpenBee"), false);
+  assert.equal(addressedToBot([namesake], "", "OpenBee"), true);
+  assert.equal(addressedToBot([{ ...namesake, name: "Alice" }], "", "OpenBee"), false);
+  assert.equal(addressedToBot(undefined, "", ""), true);
+});
+
+test("mentionNames replaces every mention key with the mentioned name", () => {
+  const mentions = [
+    { key: "@_user_1", name: "Alice" },
+    { key: "@_user_10", name: "Tom" },
+    { name: "NoKey" },
+  ];
+  assert.equal(mentionNames("@_user_10 and @_user_1, see @_user_1", mentions), "@Tom and @Alice, see @Alice");
+  assert.equal(mentionNames("plain", null), "plain");
 });
